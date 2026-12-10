@@ -1,0 +1,110 @@
+{
+  "name": "squan",
+  "displayName": "squan",
+  "description": "",
+  "version": "0.0.1",
+  "engines": {
+    "vscode": "^1.124.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "main": "./dist/extension.js",
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "squanContainer",
+          "title": "squan",
+          "icon": "resources/note.svg"
+        }
+      ]
+    },
+    "views": {
+      "squanContainer": [
+        {
+          "id": "squanView",
+          "name": "All Notes"
+        }
+      ]
+    },
+    "commands": [
+      {
+        "command": "squan.addNote",
+        "title": "Squan: Add Note"
+      },
+      {
+        "command": "squan.openNote",
+        "title": "Open Note"
+      },
+      {
+        "command": "squan.deleteNote",
+        "title": "Delete Note",
+        "icon": "resources/trash.svg"
+      }
+    ],
+    "keybindings": [
+      {
+        "command": "squan.addNote",
+        "key": "ctrl+alt+n",
+        "mac": "cmd+alt+n",
+        "when": "editorTextFocus"
+      }
+    ],
+    "menus": {
+      "editor/context": [
+        {
+          "when": "editorTextFocus",
+          "command": "squan.addNote",
+          "group": "navigation"
+        }
+      ],
+      "editor/lineNumber/context": [
+        {
+          "command": "squan.addNote",
+          "group": "navigation"
+        }
+      ],
+      "view/item/context": [
+        {
+          "when": "view == squanView",
+          "command": "squan.deleteNote",
+          "group": "inline"
+        }
+      ]
+    }
+  },
+  "scripts": {
+    "vscode:prepublish": "npm run package",
+    "compile": "npm run check-types && npm run lint && node esbuild.js",
+    "watch": "npm-run-all -p watch:*",
+    "watch:esbuild": "node esbuild.js --watch",
+    "watch:tsc": "tsc --noEmit --watch --project tsconfig.json",
+    "package": "npm run check-types && npm run lint && node esbuild.js --production",
+    "compile-tests": "tsc -p . --outDir out",
+    "watch-tests": "tsc -p . -w --outDir out",
+    "pretest": "npm run compile-tests && npm run compile && npm run lint",
+    "check-types": "tsc --noEmit",
+    "lint": "eslint src",
+    "test": "vscode-test"
+  },
+  "devDependencies": {
+    "@types/vscode": "^1.124.0",
+    "@types/mocha": "^10.0.10",
+    "@types/node": "24.x",
+    "typescript-eslint": "^8.61.1",
+    "eslint": "^10.5.0",
+    "esbuild": "^0.28.1",
+    "npm-run-all": "^4.1.5",
+    "typescript": "^6.0.3",
+    "@vscode/test-cli": "^0.0.15",
+    "@vscode/test-electron": "^3.0.0"
+  },
+  "overrides": {
+    "diff": "^8.0.4",
+    "serialize-javascript": "^7.0.6"
+  }
+}
