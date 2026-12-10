@@ -101,16 +101,19 @@ async function createUniqueNoteUri(
   const slug = slugify(title);
   let candidate = vscode.Uri.joinPath(notesDir, `${safeSource}-${slug}.md`);
   let counter = 2;
+  let exists = true;
 
-  while (true) {
+  while (exists) {
     try {
       await vscode.workspace.fs.stat(candidate);
       candidate = vscode.Uri.joinPath(notesDir, `${safeSource}-${slug}-${counter}.md`);
       counter++;
     } catch {
-      return candidate;
+      exists = false;
     }
   }
+
+  return candidate;
 }
 
 function findDeepestSymbol(
@@ -130,7 +133,7 @@ async function suggestNoteTitle(
   startLine: number,
   endLine: number
 ): Promise<{ title: string; symbolName?: string }> {
-  // 1. Try language server symbol (e.g., function/class name)
+  // 1. Try language server symbol (e.g., function or class name)
   try {
     const rawSymbols = await vscode.commands.executeCommand<
       (vscode.DocumentSymbol | vscode.SymbolInformation)[]
@@ -175,7 +178,7 @@ async function suggestNoteTitle(
 export function activate(context: vscode.ExtensionContext) {
   let notes: NoteAnchor[] = context.workspaceState.get<NoteAnchor[]>(STORAGE_KEY, []);
 
-  // Small gutter icon beside the line number (no yellow background highlight)
+  // Small gutter icon beside the line number (replaces yellow background highlight)
   const gutterNoteDecoration = vscode.window.createTextEditorDecorationType({
     gutterIconPath: context.asAbsolutePath(path.join('resources', 'note.svg')),
     gutterIconSize: '75%',
@@ -216,6 +219,52 @@ export function activate(context: vscode.ExtensionContext) {
     codeLensProvider.refresh();
     updateDecorations();
   };
+
+  // Remove anchors whose .md files no longer exist (catches offline & atomic folder deletes)
+  const pruneMissingNotes = async () => {
+    const kept: NoteAnchor[] = [];
+    for (const note of notes) {
+      try {
+        await vscode.workspace.fs.stat(vscode.Uri.parse(note.noteFileUri));
+        kept.push(note);
+      } catch {
+        // Note file was deleted externally
+      }
+    }
+    if (kept.length !== notes.length) {
+      notes = kept;
+      persistAndRefresh();
+    }
+  };
+
+  // Watch from the workspace root so deletes are caught even if .squan/ didn't exist at startup
+  const workspaceFolder = vscode.workspace.workspaceFolders?.[0];
+  const noteWatcher = workspaceFolder
+    ? vscode.workspace.createFileSystemWatcher(
+        new vscode.RelativePattern(workspaceFolder, '{.squan,.squan/**}')
+      )
+    : vscode.workspace.createFileSystemWatcher(
+        new vscode.RelativePattern(getNotesDirectory(context), '**')
+      );
+
+  const deleteWatcherSub = noteWatcher.onDidDelete((deletedUri) => {
+    const deletedPath = deletedUri.fsPath;
+    const beforeCount = notes.length;
+
+    notes = notes.filter((n) => {
+      const notePath = vscode.Uri.parse(n.noteFileUri).fsPath;
+      return notePath !== deletedPath && !notePath.startsWith(deletedPath + path.sep);
+    });
+
+    if (notes.length !== beforeCount) {
+      persistAndRefresh();
+    }
+  });
+
+  // Also prune when files/folders are deleted or trashed via VS Code Explorer UI
+  const explorerDeleteSub = vscode.workspace.onDidDeleteFiles(() => {
+    void pruneMissingNotes();
+  });
 
   // 1. Add Note: right-click code, right-click line number, or press Ctrl+Alt+N
   const addNoteCmd = vscode.commands.registerCommand(
@@ -317,17 +366,28 @@ export function activate(context: vscode.ExtensionContext) {
       }
 
       const noteUri = vscode.Uri.parse(note.noteFileUri);
-      const noteDoc = await vscode.workspace.openTextDocument(noteUri);
-      await vscode.window.showTextDocument(noteDoc, {
-        viewColumn: vscode.ViewColumn.Beside
-      });
+      try {
+        const noteDoc = await vscode.workspace.openTextDocument(noteUri);
+        await vscode.window.showTextDocument(noteDoc, {
+          viewColumn: vscode.ViewColumn.Beside
+        });
+      } catch {
+        notes = notes.filter((n) => n.id !== note.id);
+        persistAndRefresh();
+        vscode.window.showWarningMessage(
+          `Note file for "${note.title}" was missing and its anchor has been removed.`
+        );
+      }
     }
   );
 
   // 3. Delete Note: removes anchor and deletes the .md file
   const deleteNoteCmd = vscode.commands.registerCommand(
     'squan.deleteNote',
-    async (note: NoteAnchor) => {
+    async (note?: NoteAnchor) => {
+      if (!note) {
+        return;
+      }
       notes = notes.filter((n) => n.id !== note.id);
       try {
         await vscode.workspace.fs.delete(vscode.Uri.parse(note.noteFileUri));
@@ -396,19 +456,28 @@ export function activate(context: vscode.ExtensionContext) {
     updateDecorations(editor);
   });
 
+  const visibleEditorsListener = vscode.window.onDidChangeVisibleTextEditors(() => {
+    updateDecorations();
+  });
+
   context.subscriptions.push(
     vscode.window.registerTreeDataProvider('squanView', treeProvider),
     vscode.languages.registerCodeLensProvider({ scheme: 'file' }, codeLensProvider),
     gutterNoteDecoration,
+    noteWatcher,
+    deleteWatcherSub,
+    explorerDeleteSub,
     addNoteCmd,
     openNoteCmd,
     deleteNoteCmd,
     changeListener,
     saveListener,
-    editorChangeListener
+    editorChangeListener,
+    visibleEditorsListener
   );
 
   updateDecorations();
+  void pruneMissingNotes();
 }
 
 export function deactivate() {}
