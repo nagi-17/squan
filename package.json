@@ -70,7 +70,7 @@
       ],
       "view/item/context": [
         {
-          "when": "view == squanView",
+          "when": "view == squanView && viewItem == noteItem",
           "command": "squan.deleteNote",
           "group": "inline"
         }

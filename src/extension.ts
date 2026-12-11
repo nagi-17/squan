@@ -12,7 +12,19 @@ interface NoteAnchor {
 
 const STORAGE_KEY = 'squan.noteAnchors';
 
-class NotesTreeProvider implements vscode.TreeDataProvider<NoteAnchor> {
+interface FileGroupNode {
+  kind: 'file';
+  codeUri: string;
+  notes: NoteAnchor[];
+}
+
+type NotesTreeItem = FileGroupNode | NoteAnchor;
+
+function isFileGroup(item: NotesTreeItem): item is FileGroupNode {
+  return 'kind' in item && item.kind === 'file';
+}
+
+class NotesTreeProvider implements vscode.TreeDataProvider<NotesTreeItem> {
   private _onDidChangeTreeData = new vscode.EventEmitter<void>();
   readonly onDidChangeTreeData = this._onDidChangeTreeData.event;
 
@@ -22,22 +34,76 @@ class NotesTreeProvider implements vscode.TreeDataProvider<NoteAnchor> {
     this._onDidChangeTreeData.fire();
   }
 
-  getTreeItem(note: NoteAnchor): vscode.TreeItem {
-    const fileName = path.basename(vscode.Uri.parse(note.codeUri).fsPath);
-    const item = new vscode.TreeItem(note.title, vscode.TreeItemCollapsibleState.None);
-    item.description = fileName;
-    item.tooltip = `${note.title}\nLinked to ${fileName}`;
+  getTreeItem(element: NotesTreeItem): vscode.TreeItem {
+    if (isFileGroup(element)) {
+      const uri = vscode.Uri.parse(element.codeUri);
+      const fileName = path.basename(uri.fsPath);
+      const isInWorkspace = Boolean(vscode.workspace.getWorkspaceFolder(uri));
+      const relDir = isInWorkspace
+        ? path.dirname(vscode.workspace.asRelativePath(uri, false))
+        : '';
+
+      const item = new vscode.TreeItem(
+        fileName,
+        vscode.TreeItemCollapsibleState.Collapsed
+      );
+      item.id = `file:${element.codeUri}`;
+      item.resourceUri = uri;
+      item.iconPath = vscode.ThemeIcon.File;
+      item.description =
+        relDir && relDir !== '.'
+          ? `${relDir} · ${element.notes.length}`
+          : `${element.notes.length}`;
+      item.tooltip = `${vscode.workspace.asRelativePath(uri, false)} (${element.notes.length} ${
+        element.notes.length === 1 ? 'note' : 'notes'
+      })`;
+      item.contextValue = 'noteFile';
+      return item;
+    }
+
+    const item = new vscode.TreeItem(
+      element.title,
+      vscode.TreeItemCollapsibleState.None
+    );
+    item.id = `note:${element.id}`;
+    item.tooltip = element.title;
     item.iconPath = new vscode.ThemeIcon('note');
+    item.contextValue = 'noteItem';
     item.command = {
       command: 'squan.openNote',
       title: 'Open Note',
-      arguments: [note, true]
+      arguments: [element, true]
     };
     return item;
   }
 
-  getChildren(): NoteAnchor[] {
-    return this.getNotes();
+  getChildren(element?: NotesTreeItem): NotesTreeItem[] {
+    if (element) {
+      if (isFileGroup(element)) {
+        // Order notes from top to bottom as they appear in the source file
+        return [...element.notes].sort((a, b) => a.startLine - b.startLine);
+      }
+      return [];
+    }
+
+    const grouped = new Map<string, NoteAnchor[]>();
+    for (const note of this.getNotes()) {
+      const list = grouped.get(note.codeUri) ?? [];
+      list.push(note);
+      grouped.set(note.codeUri, list);
+    }
+
+    return Array.from(grouped.entries())
+      .map(([codeUri, notes]): FileGroupNode => ({
+        kind: 'file',
+        codeUri,
+        notes
+      }))
+      .sort((a, b) => {
+        const pathA = vscode.workspace.asRelativePath(vscode.Uri.parse(a.codeUri), false);
+        const pathB = vscode.workspace.asRelativePath(vscode.Uri.parse(b.codeUri), false);
+        return pathA.localeCompare(pathB);
+      });
   }
 }
 
