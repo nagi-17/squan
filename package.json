@@ -1,7 +1,8 @@
 {
   "name": "squan",
   "displayName": "squan",
-  "description": "",
+  "description": "Attach Markdown notes alongside code sections",
+  "publisher": "local",
   "version": "0.0.1",
   "engines": {
     "vscode": "^1.124.0"
